@@ -1,7 +1,8 @@
 """Publishing runs to the repository.
 
 No network is used: the HTTP layer is replaced. The checks that matter are the
-ones about the token and about what reaches a public repository.
+ones about the token, and that runs go to the private data repository and never
+to the public code one.
 """
 import os, json, tempfile, tkinter as tk
 os.environ.setdefault("MPLBACKEND", "Agg")
@@ -82,21 +83,56 @@ check("under their own names",
        "dyno_run_20260823_120000_conditions.json",
        "dyno_run_20260823_120000_filtered.csv"])
 
-# --- the operator is told the repository is public ----------------------
+# --- the operator is told where the runs go ------------------------------
 put.clear(); shown.clear()
 answer[0] = True
 app._upload_latest()
 ask = [x for x in shown if x[0] == "ask"]
 check("it asks first", len(ask), 1)
-check("and says the repository is public", "PUBLIC" in ask[0][2], True)
-check("and warns that notes go too", "notes" in ask[0][2], True)
-check("naming the repository", dyno_gui.UPDATE_REPO in ask[0][2], True)
+check("and says the repository is private", "private" in ask[0][2], True)
+check("and that notes go too", "notes" in ask[0][2], True)
+check("naming the data repository", dyno_gui.DATA_REPO in ask[0][2], True)
 check("uploaded after confirming", len(put), 3)
 
 answer[0] = False
 put.clear(); shown.clear()
 app._upload_latest()
 check("declining uploads nothing", put, [])
+
+# --- runs go to the private data repository, never the public code one --
+# The real _github_put, with only the HTTP call replaced.
+import urllib.request, urllib.error
+seen = []
+class _Reply:
+    status = 200
+    def read(self): return b'{"sha": "abc123", "content": {"path": "x"}}'
+    def __enter__(self): return self
+    def __exit__(self, *a): return False
+def record(req, timeout=None):
+    seen.append((req.get_method(), req.full_url, req.get_header("Authorization")))
+    return _Reply()
+real_urlopen = urllib.request.urlopen
+urllib.request.urlopen = record
+try:
+    dyno_gui.DynoApp._github_put(app, TOKEN, "data/x.csv", b"1\n", "Add run data: x.csv")
+finally:
+    urllib.request.urlopen = real_urlopen
+check("the data repository is not the code's", dyno_gui.DATA_REPO != dyno_gui.UPDATE_REPO, True)
+check("looked up and written in the data repository",
+      [(m, f"/repos/{dyno_gui.DATA_REPO}/contents/data/x.csv" in u) for m, u, _a in seen],
+      [("GET", True), ("PUT", True)])
+check("the token never went to the code repository",
+      any(f"/repos/{dyno_gui.UPDATE_REPO}/" in u for _m, u, _a in seen), False)
+
+# a token that was never given the data repository: GitHub says 404
+def not_given(token, path, blob, message):
+    raise urllib.error.HTTPError(path, 404, "Not Found", {}, None)
+app._github_put = not_given
+done, problems = app._upload_files([base + ".csv"])
+check("nothing uploaded with a token that can't see it", done, 0)
+check("and the problem names the repository it needs",
+      dyno_gui.DATA_REPO in problems[0], True)
+app._github_put = fake_put
 
 # --- the token must never leak ------------------------------------------
 def boom(token, path, blob, message):

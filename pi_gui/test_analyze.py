@@ -165,5 +165,48 @@ png = A.plot_file(good, A.read_csv(good), "sweep", d)
 check("a sweep plot is written", os.path.exists(png), True)
 check("and is a real PNG", open(png, "rb").read(4), b"\x89PNG")
 
+# --github: the data repository is private, so it goes with the token -------
+import urllib.request
+TOKEN = "ghp_pretend_secret_value_0123456789"
+asked = []
+class _Reply:
+    def __init__(self, body): self.body = body
+    def read(self): return self.body
+    def __enter__(self): return self
+    def __exit__(self, *a): return False
+def fake_github(req, timeout=None):
+    asked.append((req.full_url, req.get_header("Authorization"), req.get_header("Accept")))
+    if req.full_url.endswith("/contents/data"):
+        return _Reply(json.dumps([{"type": "file", "name": "README.md"},
+                                  {"type": "file", "name": "dyno_run_1.csv"},
+                                  {"type": "dir", "name": "old"}]).encode())
+    return _Reply(b"Time_s,RPM\n0,1500\n")
+real_urlopen = urllib.request.urlopen
+urllib.request.urlopen = fake_github
+try:
+    dest = os.path.join(tempfile.mkdtemp(), "from_github")
+    got = A.fetch_github(dest, token=TOKEN)
+    check("fetches the runs, not the README or folders",
+          [os.path.basename(p) for p in got], ["dyno_run_1.csv"])
+    check("and writes them", open(got[0], "rb").read(), b"Time_s,RPM\n0,1500\n")
+    check("from the data repository",
+          all(f"/repos/{A.REPO}/contents/data" in u for u, _a, _h in asked), True)
+    check("which is not the public code one", A.REPO != "TheESTest/DIY_Dyno", True)
+    check("with the token on every request",
+          all(a == f"Bearer {TOKEN}" for _u, a, _h in asked), True)
+    os.environ.pop(A.TOKEN_ENV, None)
+    A.TOKEN_FILE = os.path.join(tempfile.mkdtemp(), "absent.txt")
+    asked.clear()
+    try:
+        A.fetch_github(dest)
+        refused = None
+    except RuntimeError as e:
+        refused = str(e)
+    check("without a token it says what it needs",
+          refused is not None and A.TOKEN_ENV in refused, True)
+    check("and asks GitHub nothing", asked, [])
+finally:
+    urllib.request.urlopen = real_urlopen
+
 print("FAILURES: " + ("none" if not fails else "\n  " + "\n  ".join(fails)))
 raise SystemExit(1 if fails else 0)

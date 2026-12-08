@@ -157,7 +157,7 @@ PRESSURE_DEFAULT_FS_PSI = 2000.0
 # Interface version. Recorded beside every run together with the firmware
 # version the board reported, so a result can always be traced back to the
 # code that produced it.
-UI_VERSION = "1.14.0"
+UI_VERSION = "1.15.0"
 
 # Shipped alongside the code. PNG rather than the original JPEG because Tk
 # reads PNG natively - loading a JPEG would mean depending on Pillow at
@@ -186,10 +186,14 @@ UPDATE_ASSET_FILES = [("pi_gui/centurial_logo.png", "centurial_logo.png")]
 UPDATE_FW_PATH = "esp32_firmware/build/firmware.bin"
 UPDATE_FW_SRC = "esp32_firmware/src/main.cpp"
 
-# Publishing recorded runs to the repository so the team can work on the
-# same data. The token is read from the environment or a local file and is
+# Publishing recorded runs so the team can work on the same data. The code
+# above is public; the data is not - runs and their test notes are the
+# team's - so it goes to its own PRIVATE repository, and the token only ever
+# goes there. The token is read from the environment or a local file and is
 # never written into a profile, a conditions file or the event log - those
 # are the things that get published.
+DATA_REPO = "TheESTest/DIY_Dyno_Data"
+DATA_BRANCH = "main"
 UPLOAD_DIR = "data"
 UPLOAD_API = "https://api.github.com/repos/{repo}/contents/{path}"
 UPLOAD_TOKEN_ENV = "DYNO_GITHUB_TOKEN"
@@ -1785,11 +1789,11 @@ class DynoApp:
         self.upload_status.pack(anchor=tk.W, padx=4)
         ttk.Label(sf, wraplength=380, justify=tk.LEFT, foreground="gray",
                   text=(f"Pushes the run CSV, its conditions file and any "
-                        f"plot to github.com/{UPDATE_REPO} under "
+                        f"plot to github.com/{DATA_REPO} under "
                         f"{UPLOAD_DIR}/, so the team works from the same "
-                        "data. That repository is PUBLIC: anything "
-                        "published there, test notes included, is readable "
-                        "by anyone. Needs a token with write access in "
+                        "data. That repository is private: only people "
+                        "given access can read it, test notes included. "
+                        "Needs a token with write access to it in "
                         f"{os.path.basename(UPLOAD_TOKEN_FILE)} or "
                         f"{UPLOAD_TOKEN_ENV}.")
                   ).pack(anchor=tk.W, padx=4, pady=(0, 4))
@@ -3188,8 +3192,8 @@ class DynoApp:
         return s
 
     def _github_put(self, token, path, blob, message):
-        """Create or replace one file in the repository. Raises on failure."""
-        url = UPLOAD_API.format(repo=UPDATE_REPO, path=path)
+        """Create or replace one file in the data repository. Raises on failure."""
+        url = UPLOAD_API.format(repo=DATA_REPO, path=path)
         headers = {
             "Authorization": f"Bearer {token}",
             "Accept": "application/vnd.github+json",
@@ -3197,7 +3201,7 @@ class DynoApp:
         }
         # An existing file needs its blob sha, or the API refuses the write.
         sha = None
-        req = urllib.request.Request(url + f"?ref={UPDATE_BRANCH}",
+        req = urllib.request.Request(url + f"?ref={DATA_BRANCH}",
                                      headers=headers)
         try:
             with urllib.request.urlopen(req, timeout=UPDATE_TIMEOUT_S) as r:
@@ -3211,7 +3215,7 @@ class DynoApp:
         body = {
             "message": message,
             "content": base64.b64encode(blob).decode("ascii"),
-            "branch": UPDATE_BRANCH,
+            "branch": DATA_BRANCH,
         }
         if sha:
             body["sha"] = sha
@@ -3239,7 +3243,7 @@ class DynoApp:
                 messagebox.showerror(
                     "No GitHub token",
                     "Uploading needs a GitHub personal access token with "
-                    "repository write access." + NL + NL +
+                    f"write access to {DATA_REPO}." + NL + NL +
                     f"Put it in {UPLOAD_TOKEN_FILE}" + NL +
                     f"or set {UPLOAD_TOKEN_ENV} in the environment." + NL + NL +
                     "It is read only when uploading and is never written into "
@@ -3265,8 +3269,14 @@ class DynoApp:
                     text=f"uploaded {done}/{len(paths)}...", foreground="gray")
                 self.root.update_idletasks()
             except urllib.error.HTTPError as e:
-                detail = "forbidden - does the token have write access?" \
-                    if e.code in (401, 403) else f"HTTP {e.code}"
+                # GitHub answers 404, not 403, for a private repository the
+                # token was never given: say which one it needs either way.
+                if e.code in (401, 403):
+                    detail = f"forbidden - does the token have write access to {DATA_REPO}?"
+                elif e.code == 404:
+                    detail = f"not found - does the token have access to {DATA_REPO}?"
+                else:
+                    detail = f"HTTP {e.code}"
                 problems.append(f"{os.path.basename(p)}: {detail}")
             except Exception as e:                    # network, disk, anything
                 problems.append(
@@ -3306,11 +3316,11 @@ class DynoApp:
                 f"{len(paths)} files, {total / 1e6:.2f} MB:" + NL +
                 "  " + (NL + "  ").join(os.path.basename(p) for p in paths)
                 + NL + NL +
-                f"They go to github.com/{UPDATE_REPO} under {UPLOAD_DIR}/."
+                f"They go to github.com/{DATA_REPO} under {UPLOAD_DIR}/."
                 + NL + NL +
-                "That repository is PUBLIC, so anyone can read them - including "
-                "whatever is in the test notes. Do not upload anything you "
-                "would not publish." + NL + NL + "Upload?"):
+                "That repository is private: everyone given access to it can "
+                "read them, including whatever is in the test notes."
+                + NL + NL + "Upload?"):
             return
         self.upload_status.config(text="uploading...", foreground="gray")
         self.root.update_idletasks()
@@ -3337,7 +3347,7 @@ class DynoApp:
                 text=f"{done} files published to {UPLOAD_DIR}/",
                 foreground="#1E8449")
             self._log_event(f"Uploaded {done} files to "
-                            f"{UPDATE_REPO}/{UPLOAD_DIR}", "ack")
+                            f"{DATA_REPO}/{UPLOAD_DIR}", "ack")
 
     def _load_pending(self):
         """Anything a previous session could not publish."""

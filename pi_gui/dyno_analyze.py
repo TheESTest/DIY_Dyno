@@ -6,7 +6,8 @@ a laptop, a colleague's machine, or straight against the repository.
 
     python dyno_analyze.py                    the default run folder
     python dyno_analyze.py <file-or-folder>   a specific run, or a folder of them
-    python dyno_analyze.py --github           fetch data/ from the repository
+    python dyno_analyze.py --github           fetch data/ from the data repository
+                                              (private: needs the upload token)
     python dyno_analyze.py --plot             also write a PNG per file
 
 Every check here exists because it caught something real on this rig. The
@@ -32,9 +33,14 @@ import sys
 
 import numpy as np
 
-REPO = "TheESTest/DIY_Dyno"
-RAW = "https://raw.githubusercontent.com/{repo}/main/{path}"
-API = "https://api.github.com/repos/{repo}/contents/data"
+# The runs live in the team's PRIVATE data repository (the code's is public),
+# so --github needs a token that can read it: the one the interface uploads
+# with does.
+REPO = "TheESTest/DIY_Dyno_Data"
+API = "https://api.github.com/repos/{repo}/contents/{path}"
+TOKEN_ENV = "DYNO_GITHUB_TOKEN"
+TOKEN_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                          "dyno_github_token.txt")
 DEFAULT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dyno_runs")
 
 # Pressure at which this rig has repeatedly let go. Not a sensor artefact: it
@@ -103,21 +109,44 @@ def conditions_for(path):
     return None
 
 
-def fetch_github(dest):
-    """Pull the repository's data folder down so it can be analysed offline."""
+def github_token():
+    """The token, from the environment or the file beside this one. None if absent."""
+    tok = os.environ.get(TOKEN_ENV, "").strip()
+    if tok:
+        return tok
+    try:
+        with open(TOKEN_FILE) as f:
+            return f.read().strip() or None
+    except OSError:
+        return None
+
+
+def fetch_github(dest, token=None):
+    """Pull the data repository's data folder down so it can be analysed offline."""
+    import urllib.parse
     import urllib.request
 
+    token = token or github_token()
+    if not token:
+        raise RuntimeError(f"{REPO} is private: put a token that can read it in "
+                           f"{TOKEN_ENV} or {TOKEN_FILE}")
+
+    def get(path, accept):
+        req = urllib.request.Request(
+            API.format(repo=REPO, path=urllib.parse.quote(path)),
+            headers={"Authorization": f"Bearer {token}", "Accept": accept,
+                     "User-Agent": "dyno-analyze"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return r.read()
+
     os.makedirs(dest, exist_ok=True)
-    with urllib.request.urlopen(API.format(repo=REPO), timeout=30) as r:
-        listing = json.loads(r.read().decode())
+    listing = json.loads(get("data", "application/vnd.github+json").decode())
     got = []
     for entry in listing:
         if entry["type"] != "file" or entry["name"] == "README.md":
             continue
         target = os.path.join(dest, entry["name"])
-        url = RAW.format(repo=REPO, path=f"data/{entry['name']}")
-        with urllib.request.urlopen(url, timeout=60) as r:
-            blob = r.read()
+        blob = get(f"data/{entry['name']}", "application/vnd.github.raw")
         with open(target, "wb") as f:
             f.write(blob)
         got.append(target)
@@ -622,7 +651,11 @@ def main():
         try:
             got = fetch_github(dest)
         except Exception as e:
-            print(paint(f"  could not fetch: {e}", RED))
+            # GitHub answers 404, not 403, for a private repository the token
+            # was never given.
+            hint = (f" - does the token have access to {REPO}?"
+                    if getattr(e, "code", None) in (401, 403, 404) else "")
+            print(paint(f"  could not fetch: {e}{hint}", RED))
             return 1
         print(f"  {len(got)} files")
         target = dest

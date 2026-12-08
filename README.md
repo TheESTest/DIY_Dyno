@@ -6,7 +6,7 @@ a stepper-actuated hydraulic brake.
 
 | Component | Version | Location |
 |---|---|---|
-| Raspberry Pi UI | 1.14.0 | [`pi_gui/`](pi_gui/) |
+| Raspberry Pi UI | 1.15.0 | [`pi_gui/`](pi_gui/) |
 | ESP32-S3 firmware | 1.7.0 | [`esp32_firmware/`](esp32_firmware/) |
 
 Both versions are recorded in the `_conditions.json` file saved beside every
@@ -120,7 +120,7 @@ does.
 ```sh
 python dyno_analyze.py                  # the default run folder
 python dyno_analyze.py <file-or-folder> # a specific run
-python dyno_analyze.py --github         # fetch data/ from here and analyse it
+python dyno_analyze.py --github         # fetch the runs from DIY_Dyno_Data (needs the token)
 python dyno_analyze.py --plot           # also write a PNG per file
 ```
 
@@ -140,19 +140,30 @@ truncated curve puts "saturation" wherever the actuator happened to stop.
 
 ## Publishing runs
 
-Every finished test and every calibration sweep is published to `data/` in this
-repository automatically: the run CSV, its conditions file, the filtered curve
-and any plot. A run finishes whether or not the network happens to be up, so
-anything that cannot be sent is queued to disk and goes with the next attempt
+The code and the data live in separate repositories:
+
+| Repository | Visibility | Holds |
+|---|---|---|
+| **TheESTest/DIY_Dyno** (this one) | public | the code and the firmware: rigs update from here, no token needed |
+| **TheESTest/DIY_Dyno_Data** | private | every published run and sweep, under `data/` |
+
+Every finished test and every calibration sweep is published to `data/` in
+**DIY_Dyno_Data** automatically: the run CSV, its conditions file, the filtered
+curve and any plot. A run finishes whether or not the network happens to be up,
+so anything that cannot be sent is queued to disk and goes with the next attempt
 rather than being lost to a red status line.
 
-It needs a token with `Contents: write` on this repository, in
-`DYNO_GITHUB_TOKEN` or a local `dyno_github_token.txt` (git-ignored). The token
-is read only when uploading and is scrubbed from every error path — it never
-reaches a dialog, the event log, a profile or a conditions file.
+It needs a fine-grained token for `TheESTest/DIY_Dyno_Data` only, with
+`Contents: Read and write`, in `DYNO_GITHUB_TOKEN` or a local
+`dyno_github_token.txt` (git-ignored). The token is read only when uploading
+(and by `dyno_analyze.py --github`) and is scrubbed from every error path — it
+never reaches a dialog, the event log, a profile or a conditions file. It can't
+touch the code.
 
-**This repository is public.** Anything published here is readable by anyone,
-including the free-text notes recorded with a run.
+The data repository is private, so only people given access can read the runs,
+including the free-text notes recorded with them. Runs published before
+interface 1.15.0 went to `data/` here; they were moved to DIY_Dyno_Data on
+8 Dec 2026.
 
 ## Running it
 
